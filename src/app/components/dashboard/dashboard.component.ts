@@ -7,6 +7,7 @@ import { SessionService, PatientSession, KnownClinic } from '../../services/sess
 import { AlertComponent } from '../../shared/alert.component';
 import { getUserFriendlyError } from '../../utils/http-error';
 import { toE164OrNull } from '../../utils/phone';
+import { firstValueFrom, finalize, timeout } from 'rxjs';
 
 type AlertType = 'success' | 'error' | 'info';
 
@@ -18,15 +19,25 @@ type AlertType = 'success' | 'error' | 'info';
     <div class="page">
       <div class="topbar">
         <div class="topbar__left">
-          <div class="logo">MA</div>
+          <img class="topbar__logo" src="logos/clinica/logo.webp" alt="Logo" />
           <div class="topbar__title">Portal de Autogestión</div>
         </div>
         <div class="topbar__right">
-          <select class="clinic-select" *ngIf="clinicas.length" [(ngModel)]="activeClinicAlias" name="activeClinicAlias" (change)="onClinicChange()">
+          <select
+            class="clinic-select"
+            [(ngModel)]="activeClinicAlias"
+            name="activeClinicAlias"
+            (change)="onClinicChange()"
+            [disabled]="loadingClinicas"
+          >
+            <option *ngIf="loadingClinicas" [ngValue]="''">Cargando clínicas...</option>
+            <option *ngIf="!loadingClinicas" [ngValue]="''" [disabled]="true">Seleccione clínica</option>
+            <option *ngIf="!loadingClinicas && !clinicas.length" [ngValue]="''" [disabled]="true">Sin clínicas</option>
             <option *ngFor="let c of clinicas" [value]="c.clinica_alias">
               {{ c.nombre_clinica }}
             </option>
           </select>
+          <span class="clinicas-count" *ngIf="!loadingClinicas">({{ clinicas.length }})</span>
           <button class="btn btn--ghost" type="button" (click)="logout()">Salir</button>
         </div>
       </div>
@@ -39,7 +50,7 @@ type AlertType = 'success' | 'error' | 'info';
           (close)="clearAlert()"
         />
 
-        <div class="row">
+        <div class="row row--single">
           <div class="card">
             <div class="card__title">Identificación</div>
             <div><b>Cédula:</b> {{ session.cedula }}</div>
@@ -50,7 +61,14 @@ type AlertType = 'success' | 'error' | 'info';
           </div>
         </div>
 
-        <div class="card" *ngIf="needsPreRegistro">
+        <div class="card" *ngIf="!hasClinicSelected">
+          <div class="card__title">Seleccione una clínica</div>
+          <div class="muted">
+            Para continuar (enviar datos y solicitar servicios), primero seleccione la clínica en el dropdown del header.
+          </div>
+        </div>
+
+        <div class="card" *ngIf="hasClinicSelected && needsPreRegistro">
           <div class="card__title">Pre-registro (mínimos datos)</div>
           <div class="muted">Esta clínica aún no tiene tu ficha. Completa los datos para enviar la solicitud.</div>
 
@@ -85,12 +103,19 @@ type AlertType = 'success' | 'error' | 'info';
             </div>
           </div>
 
-          <button class="btn" type="button" (click)="submitPreRegistro()" [disabled]="loading">
+          <button class="btn" type="button" (click)="submitPreRegistro()" [disabled]="loading || !hasClinicSelected">
             {{ loading ? 'Enviando...' : 'Enviar pre-registro' }}
           </button>
         </div>
 
-        <div class="row row--2" *ngIf="activeClinicStatus === 'Verificado'">
+        <div class="section" *ngIf="hasClinicSelected && activeClinicStatus === 'Verificado'">
+          <div class="section__head">
+            <div>
+              <div class="section__title">Consultas</div>
+              <div class="section__sub">Historial y solicitud “por agendar”.</div>
+            </div>
+          </div>
+          <div class="row row--2">
           <div class="card">
             <div class="card__title">Historial de Consultas</div>
             <div class="muted" *ngIf="!consultas.length && !loading">No hay consultas para mostrar.</div>
@@ -99,11 +124,11 @@ type AlertType = 'success' | 'error' | 'info';
               <tbody>
                 <tr *ngFor="let c of consultas">
                   <td>{{ c.clinica || activeClinicName }}</td>
-                  <td>{{ c.medico || '-' }}</td>
-                  <td>{{ c.fecha || '-' }}</td>
-                  <td>{{ c.estado || '-' }}</td>
+                  <td>{{ formatMedico(c) }}</td>
+                  <td>{{ formatConsultaFecha(c) }}</td>
+                  <td>{{ formatEstadoConsulta(c) }}</td>
                   <td>
-                    <button class="btn btn--outline" type="button" (click)="viewConsulta(c)">Ver</button>
+                    <button class="btn btn--outline" type="button" (click)="viewConsulta(c)">Detalle</button>
                   </td>
                 </tr>
               </tbody>
@@ -133,9 +158,17 @@ type AlertType = 'success' | 'error' | 'info';
               Solicitar
             </button>
           </div>
+          </div>
         </div>
 
-        <div class="row row--2" *ngIf="activeClinicStatus === 'Verificado'">
+        <div class="section" *ngIf="hasClinicSelected && activeClinicStatus === 'Verificado'">
+          <div class="section__head">
+            <div>
+              <div class="section__title">Informes Médicos</div>
+              <div class="section__sub">Puede solicitar y ver PDFs cuando estén listos.</div>
+            </div>
+          </div>
+          <div class="row row--2">
           <div class="card">
             <div class="card__title">Informes Solicitados</div>
             <div class="muted" *ngIf="!informes.length && !loading">No hay informes para mostrar.</div>
@@ -143,13 +176,13 @@ type AlertType = 'success' | 'error' | 'info';
               <thead><tr><th>Fecha</th><th>Estado</th><th style="width:140px">Acciones</th></tr></thead>
               <tbody>
                 <tr *ngFor="let r of informes">
-                  <td>{{ r.fecha || '-' }}</td>
+                  <td>{{ formatInformeFecha(r) }}</td>
                   <td>{{ r.estado || '-' }}</td>
                   <td>
                     <button class="btn btn--outline" type="button"
                       (click)="downloadPdf(r)"
                       [disabled]="isDownloadingId === r.id">
-                      {{ isDownloadingId === r.id ? 'Descargando...' : 'Ver' }}
+                      {{ isDownloadingId === r.id ? 'Abriendo...' : 'Ver PDF' }}
                     </button>
                   </td>
                 </tr>
@@ -168,9 +201,10 @@ type AlertType = 'success' | 'error' | 'info';
               Solicitar
             </button>
           </div>
+          </div>
         </div>
 
-        <div class="card" *ngIf="activeClinicStatus !== 'Verificado'">
+        <div class="card" *ngIf="hasClinicSelected && activeClinicStatus !== 'Verificado'">
           <div class="card__title">Historial</div>
           <div class="muted">
             Para ver historial de consultas e informes, primero complete el pre-registro en la clínica seleccionada.
@@ -185,7 +219,12 @@ type AlertType = 'success' | 'error' | 'info';
               <button class="btn btn--ghost" type="button" (click)="closeConsulta()">Cerrar</button>
             </div>
             <div class="modal__body">
-              <pre>{{ selectedConsulta | json }}</pre>
+              <div class="detail-grid">
+                <div class="detail" *ngFor="let item of getConsultaDetails(selectedConsulta)">
+                  <div class="detail__label">{{ item.label }}</div>
+                  <div class="detail__value">{{ item.value }}</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -197,12 +236,18 @@ type AlertType = 'success' | 'error' | 'info';
     .topbar{position:sticky;top:0;z-index:10;display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:#fff;border-bottom:1px solid rgba(0,0,0,.06)}
     .topbar__left{display:flex;align-items:center;gap:10px}
     .topbar__title{font-weight:900}
-    .logo{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff;background:linear-gradient(135deg,#7A9CC6 0%,#5A7A9A 100%)}
-    .clinic-select{border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:8px 10px;font-size:13px;margin-right:10px;background:#fff}
+    .topbar__logo{width:40px;height:40px;object-fit:contain;background:transparent;mix-blend-mode:multiply}
+    .clinic-select{border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:8px 10px;font-size:13px;background:#fff;margin-right:8px;min-width:220px}
+    .clinicas-count{color:rgba(0,0,0,.55);font-size:12px;margin-right:10px}
     .container{max-width:1120px;margin:0 auto;padding:18px;display:flex;flex-direction:column;gap:14px}
     .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
     .row--2{grid-template-columns:1.2fr .8fr}
+    .row--single{grid-template-columns:1fr}
     @media (max-width:980px){.row,.row--2{grid-template-columns:1fr}}
+    .section{display:flex;flex-direction:column;gap:10px}
+    .section__head{display:flex;align-items:flex-end;justify-content:space-between;padding:2px 2px}
+    .section__title{font-weight:950;font-size:13px;letter-spacing:.2px;color:rgba(0,0,0,.72);text-transform:uppercase}
+    .section__sub{color:rgba(0,0,0,.55);font-size:12px;margin-top:4px}
     .card{background:#fff;border:1px solid rgba(0,0,0,.06);border-radius:14px;padding:14px}
     .card__title{font-weight:900;margin-bottom:8px}
     .muted{color:rgba(0,0,0,.65);font-size:12px;margin-top:6px}
@@ -224,7 +269,11 @@ type AlertType = 'success' | 'error' | 'info';
     .modal__header{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(0,0,0,.08)}
     .modal__title{font-weight:900}
     .modal__body{padding:12px 14px}
-    pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}
+    .detail-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+    @media (max-width:860px){.detail-grid{grid-template-columns:1fr}}
+    .detail{border:1px solid rgba(0,0,0,.08);border-radius:12px;padding:10px 12px;background:rgba(0,0,0,.02)}
+    .detail__label{font-size:12px;font-weight:900;color:rgba(0,0,0,.65);margin-bottom:4px}
+    .detail__value{font-size:13px;white-space:pre-line;word-break:break-word}
   `]
 })
 export class DashboardComponent {
@@ -232,6 +281,7 @@ export class DashboardComponent {
   clinicas: Clinica[] = [];
   activeClinicAlias = '';
   loading = false;
+  loadingClinicas = false;
 
   alertType: AlertType = 'info';
   alertTitle = '';
@@ -271,6 +321,12 @@ export class DashboardComponent {
       return;
     }
 
+    // Preseleccionar de entrada (aunque aún no hayamos cargado la lista de clínicas)
+    // para que el usuario vea a cuál está suscrito.
+    const verifiedAlias = this.session.knownClinics.find(k => k.status === 'Verificado')?.alias;
+    const favorite = this.sessionSvc.getFavoriteClinicAlias();
+    this.activeClinicAlias = verifiedAlias || favorite || '';
+
     // hydrate profile draft
     this.profile = {
       nombres: this.session.profileDraft?.nombres || '',
@@ -280,6 +336,11 @@ export class DashboardComponent {
       edad: this.session.profileDraft?.edad ?? 30,
       sexo: this.session.profileDraft?.sexo ?? 'Femenino'
     };
+
+    // Si ya existe en alguna clínica, cargar datos de esa clínica sin esperar interacción del dropdown.
+    if (this.activeClinicAlias) {
+      this.refreshContext();
+    }
 
     this.loadClinicas();
   }
@@ -299,6 +360,10 @@ export class DashboardComponent {
     return this.clinicas.find(c => c.clinica_alias === this.activeClinicAlias)?.nombre_clinica || this.activeClinicAlias;
   }
 
+  get hasClinicSelected(): boolean {
+    return !!String(this.activeClinicAlias || '').trim();
+  }
+
   private getKnownClinic(alias: string): KnownClinic | undefined {
     return this.session?.knownClinics.find(k => k.alias === alias);
   }
@@ -308,41 +373,61 @@ export class DashboardComponent {
   }
 
   get activePatientName(): string {
-    const clinic = this.getKnownClinic(this.activeClinicAlias);
-    if (clinic?.status === 'Verificado' && (this.profile.nombres || this.profile.apellidos)) {
+    // Mostrar nombre si ya viene del resolve (aunque aún no hayan completado el pre-registro)
+    if (this.profile.nombres || this.profile.apellidos) {
       return `${this.profile.nombres || ''} ${this.profile.apellidos || ''}`.trim();
     }
     return '';
   }
 
   get needsPreRegistro(): boolean {
+    if (!this.hasClinicSelected) return false;
     return this.activeClinicStatus !== 'Verificado';
   }
 
   loadClinicas() {
-    this.loading = true;
-    this.api.getClinicas().subscribe({
+    this.loadingClinicas = true;
+    this.api.getClinicas().pipe(
+      timeout(10000),
+      finalize(() => {
+        this.loadingClinicas = false;
+      })
+    ).subscribe({
       next: (resp) => {
+        console.log('[dashboard] /api/clinicas resp', resp);
         if (resp.status !== 'success') {
           this.setAlert('error', 'Error', resp.message || 'No se pudieron cargar las clínicas.');
-          this.loading = false;
+          this.clinicas = [];
+          this.activeClinicAlias = '';
           return;
         }
         this.clinicas = resp.data || [];
 
+        // Si por alguna razón el alias seleccionado no existe en la lista, resetear.
+        if (this.activeClinicAlias && !this.clinicas.some(c => c.clinica_alias === this.activeClinicAlias)) {
+          this.activeClinicAlias = '';
+        }
+
+        // Si el paciente existe en una o más clínicas, usar la primera verificada.
+        // Si no, dejar vacío para que el paciente seleccione explícitamente.
         const verified = this.session?.knownClinics.find(k => k.status === 'Verificado')?.alias;
         const favorite = this.sessionSvc.getFavoriteClinicAlias();
-        this.activeClinicAlias = verified || favorite || this.clinicas[0]?.clinica_alias || '';
+        // Si ya está verificado, autoseleccionar esa clínica (suscrito).
+        // Si no hay verificación, dejar vacío para que el paciente elija explícitamente.
+        this.activeClinicAlias = verified || favorite || this.activeClinicAlias || '';
 
         if (this.activeClinicAlias) {
           this.sessionSvc.setFavoriteClinicAlias(this.activeClinicAlias);
           this.refreshContext();
         }
-        this.loading = false;
       },
       error: (err) => {
-        this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudieron cargar las clínicas.'));
-        this.loading = false;
+        const msg = (err as any)?.name === 'TimeoutError'
+          ? 'No se pudieron cargar las clínicas (timeout). Verifique el backend /api/clinicas.'
+          : getUserFriendlyError(err, 'No se pudieron cargar las clínicas.');
+        this.setAlert('error', 'Error', msg);
+        this.clinicas = [];
+        this.activeClinicAlias = '';
       }
     });
   }
@@ -351,6 +436,81 @@ export class DashboardComponent {
     if (!this.activeClinicAlias) return;
     this.sessionSvc.setFavoriteClinicAlias(this.activeClinicAlias);
     this.refreshContext();
+  }
+
+  private pad2(n: number): string {
+    return String(n).padStart(2, '0');
+  }
+
+  private formatDateOnly(fechaIso?: string): string {
+    if (!fechaIso) return '-';
+    try {
+      const d = new Date(fechaIso);
+      const dd = this.pad2(d.getDate());
+      const mm = this.pad2(d.getMonth() + 1);
+      const yyyy = d.getFullYear();
+      return `${dd}/${mm}/${yyyy}`;
+    } catch {
+      return '-';
+    }
+  }
+
+  private formatDateTime(fechaIso?: string, hora?: string): string {
+    if (!fechaIso) return '-';
+    try {
+      const d = new Date(fechaIso);
+      const dd = this.pad2(d.getDate());
+      const mm = this.pad2(d.getMonth() + 1);
+      const yyyy = d.getFullYear();
+
+      if (hora && typeof hora === 'string' && hora.includes(':')) {
+        const [hStr, mStr] = hora.split(':');
+        const hh = this.pad2(Number(hStr) || 0);
+        const mi = this.pad2(Number(mStr) || 0);
+        return `${dd}/${mm}/${yyyy} ${hh}:${mi}`;
+      }
+
+      const hh = this.pad2(d.getHours());
+      const mi = this.pad2(d.getMinutes());
+      return `${dd}/${mm}/${yyyy} ${hh}:${mi}`;
+    } catch {
+      return '-';
+    }
+  }
+
+  formatMedico(c: any): string {
+    const m = c?.medico;
+    if (typeof m === 'string') return m;
+    if (m && typeof m === 'object') {
+      const nombres = m.nombres || m.nombre || '';
+      const apellidos = m.apellidos || '';
+      const full = `${nombres} ${apellidos}`.trim();
+      return full || '-';
+    }
+    // algunos backends devuelven medico_nombre
+    return (c?.medico_nombre || c?.doctor || '-');
+  }
+
+  formatConsultaFecha(c: any): string {
+    const fecha = c?.fecha_pautada || c?.fecha || c?.created_at || '';
+    const hora = c?.hora_pautada || c?.hora || '';
+    return this.formatDateTime(fecha, hora);
+  }
+
+  formatEstadoConsulta(c: any): string {
+    return String(c?.estado_consulta || c?.estado || c?.status || '-');
+  }
+
+  formatInformeFecha(r: any): string {
+    // Backends pueden enviar distintos campos
+    const fecha =
+      r?.fecha_informe ||
+      r?.fecha_emision ||
+      r?.fecha ||
+      r?.created_at ||
+      r?.fecha_creacion ||
+      r?.fecha_solicitud;
+    return this.formatDateOnly(fecha);
   }
 
   refreshContext() {
@@ -367,32 +527,77 @@ export class DashboardComponent {
   }
 
   loadCatalogs() {
+    if (!this.activeClinicAlias) {
+      this.especialidades = [];
+      this.medicos = [];
+      return;
+    }
     // capability keys expected in directory.clinicas_config:
     // catalog_especialidades_get, catalog_medicos_get
     this.api.proxyGet<any>(this.activeClinicAlias, 'catalog_especialidades_get').subscribe({
-      next: (r) => { this.especialidades = (r.data as any) || []; },
+      next: (r) => {
+        const raw = (r as any)?.data ?? [];
+        const list = Array.isArray(raw) ? raw : [];
+        this.especialidades = list
+          .map((e: any) => ({
+            id: Number(e?.id),
+            nombre: String(e?.nombre || e?.nombre_especialidad || e?.especialidad_nombre || '').trim()
+          }))
+          .filter((e: any) => !!e.id && !!e.nombre);
+      },
       error: () => { /* ignore */ }
     });
     this.api.proxyGet<any>(this.activeClinicAlias, 'catalog_medicos_get').subscribe({
-      next: (r) => { this.medicos = (r.data as any) || []; },
+      next: (r) => {
+        const raw = (r as any)?.data ?? [];
+        const list = Array.isArray(raw) ? raw : [];
+        this.medicos = list
+          .map((m: any) => {
+            const nombres = String(m?.nombres || '').trim();
+            const apellidos = String(m?.apellidos || '').trim();
+            const nombre = (String(m?.nombre || '').trim() || `${nombres} ${apellidos}`.trim());
+            return {
+              id: Number(m?.id),
+              nombre,
+              especialidad_id: (m?.especialidad_id !== undefined && m?.especialidad_id !== null)
+                ? Number(m.especialidad_id)
+                : undefined
+            };
+          })
+          .filter((m: any) => !!m.id && !!m.nombre);
+      },
       error: () => { /* ignore */ }
     });
   }
 
   loadConsultas() {
-    // appointments_get
-    const cedula = this.session?.cedula;
-    this.api.proxyGet<any[]>(this.activeClinicAlias, 'appointments_get', { cedula }).subscribe({
-      next: (r) => { this.consultas = (r.data as any[]) || []; },
+    // appointments_get (requires paciente_id)
+    const pacienteId = this.getKnownClinic(this.activeClinicAlias)?.pacienteId;
+    if (!pacienteId) {
+      this.consultas = [];
+      return;
+    }
+    this.api.proxyGet<any>(this.activeClinicAlias, 'appointments_get', { paciente_id: pacienteId }).subscribe({
+      next: (r) => {
+        const data = (r as any)?.data ?? (r as any);
+        this.consultas = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+      },
       error: () => { this.consultas = []; }
     });
   }
 
   loadInformes() {
-    // reports_get
-    const cedula = this.session?.cedula;
-    this.api.proxyGet<any[]>(this.activeClinicAlias, 'reports_get', { cedula }).subscribe({
-      next: (r) => { this.informes = (r.data as any[]) || []; },
+    // reports_get (requires paciente_id)
+    const pacienteId = this.getKnownClinic(this.activeClinicAlias)?.pacienteId;
+    if (!pacienteId) {
+      this.informes = [];
+      return;
+    }
+    this.api.proxyGet<any>(this.activeClinicAlias, 'reports_get', { paciente_id: pacienteId }).subscribe({
+      next: (r) => {
+        const data = (r as any)?.data ?? (r as any);
+        this.informes = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+      },
       error: () => { this.informes = []; }
     });
   }
@@ -403,110 +608,70 @@ export class DashboardComponent {
   }
 
   submitPreRegistro() {
-    if (!this.session) return;
-    const telefonoE164 = toE164OrNull(this.profile.telefono || '');
-    if (!this.profile.nombres || !this.profile.apellidos || !this.profile.email || !telefonoE164) {
-      this.setAlert('error', 'Datos incompletos', 'Complete nombres, apellidos, email y teléfono (formato internacional).');
-      return;
-    }
-    if (!this.profile.edad || this.profile.edad < 1 || this.profile.edad > 149) {
-      this.setAlert('error', 'Edad inválida', 'La edad debe estar entre 1 y 149.');
-      return;
-    }
-    if (!this.profile.sexo) {
-      this.setAlert('error', 'Sexo inválido', 'Seleccione el sexo.');
-      return;
-    }
-
-    this.loading = true;
-    this.api.proxyPost<any>(this.activeClinicAlias, 'patient_pre_register_post', {
-      cedula: this.session.cedula,
-      nombres: this.profile.nombres,
-      apellidos: this.profile.apellidos,
-      email: this.profile.email,
-      telefono: telefonoE164,
-      edad: this.profile.edad,
-      sexo: this.profile.sexo
-    }).subscribe({
-      next: (r) => {
-        if (r.status !== 'success') {
-          this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
-          this.loading = false;
-          return;
-        }
-        this.sessionSvc.setProfileDraft({ ...this.profile, telefono: telefonoE164 });
-        this.sessionSvc.upsertKnownClinic({ alias: this.activeClinicAlias, nombre: this.activeClinicName, status: 'Verificado' });
-        this.session = this.sessionSvc.getSession();
-        this.setAlert('success', 'Listo', 'Solicitud enviada correctamente.');
-        this.loading = false;
-        this.refreshContext();
-      },
-      error: (err) => {
-        this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo enviar el pre-registro.'));
-        this.loading = false;
-      }
-    });
+    void this.ensureVerified({ showSuccessAlert: true });
   }
 
-  submitConsulta() {
+  async submitConsulta() {
     if (!this.session) return;
-    if (this.needsPreRegistro) {
-      this.setAlert('info', 'Primero complete sus datos', 'Debe completar el pre-registro antes de solicitar una consulta en esta clínica.');
+    if (!this.hasClinicSelected) {
+      this.setAlert('info', 'Seleccione una clínica', 'Seleccione la clínica para poder solicitar una consulta.');
       return;
+    }
+    if (this.needsPreRegistro) {
+      const ok = await this.ensureVerified({ showSuccessAlert: false });
+      if (!ok) return;
     }
     if (!this.consultaForm.especialidadId || !this.consultaForm.medicoId) {
       this.setAlert('error', 'Datos incompletos', 'Seleccione especialidad y médico.');
       return;
     }
     this.loading = true;
-    this.api.proxyPost<any>(this.activeClinicAlias, 'appointments_requests_post', {
-      cedula: this.session.cedula,
-      especialidad_id: this.consultaForm.especialidadId,
-      medico_id: this.consultaForm.medicoId
-    }).subscribe({
-      next: (r) => {
-        if (r.status !== 'success') {
-          this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
-          this.loading = false;
-          return;
-        }
-        this.setAlert('success', 'Solicitud creada', 'La clínica la gestionará para asignar fecha y hora.');
-        this.loading = false;
-        this.loadConsultas();
-      },
-      error: (err) => {
-        this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo solicitar la consulta.'));
-        this.loading = false;
+    try {
+      const r = await firstValueFrom(this.api.proxyPost<any>(this.activeClinicAlias, 'appointment_request_post', {
+        cedula: this.session.cedula,
+        especialidad_id: this.consultaForm.especialidadId,
+        medico_id: this.consultaForm.medicoId
+      }));
+      if (r.status !== 'success') {
+        this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
+        return;
       }
-    });
+      this.setAlert('success', 'Solicitud creada', 'La clínica la gestionará para asignar fecha y hora.');
+      this.loadConsultas();
+    } catch (err) {
+      this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo solicitar la consulta.'));
+    } finally {
+      this.loading = false;
+    }
   }
 
-  submitInforme() {
+  async submitInforme() {
     if (!this.session) return;
-    if (this.needsPreRegistro) {
-      this.setAlert('info', 'Primero complete sus datos', 'Debe completar el pre-registro antes de solicitar un informe médico en esta clínica.');
+    if (!this.hasClinicSelected) {
+      this.setAlert('info', 'Seleccione una clínica', 'Seleccione la clínica para poder solicitar un informe médico.');
       return;
     }
+    if (this.needsPreRegistro) {
+      const ok = await this.ensureVerified({ showSuccessAlert: false });
+      if (!ok) return;
+    }
     this.loading = true;
-    this.api.proxyPost<any>(this.activeClinicAlias, 'reports_requests_post', {
-      cedula: this.session.cedula,
-      observacion: this.informeForm.observacion || ''
-    }).subscribe({
-      next: (r) => {
-        if (r.status !== 'success') {
-          this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
-          this.loading = false;
-          return;
-        }
-        this.setAlert('success', 'Solicitud creada', 'Le avisaremos cuando esté listo.');
-        this.loading = false;
-        this.loadInformes();
-      },
-      error: (err) => {
-        this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo solicitar el informe.'));
-        this.loading = false;
+    try {
+      const r = await firstValueFrom(this.api.proxyPost<any>(this.activeClinicAlias, 'report_request_post', {
+        cedula: this.session.cedula,
+        observacion: this.informeForm.observacion || ''
+      }));
+      if (r.status !== 'success') {
+        this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
+        return;
       }
-    });
+      this.setAlert('success', 'Solicitud creada', 'Le avisaremos cuando esté listo.');
+      this.loadInformes();
+    } catch (err) {
+      this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo solicitar el informe.'));
+    } finally {
+      this.loading = false;
+    }
   }
 
   downloadPdf(report: any) {
@@ -522,13 +687,19 @@ export class DashboardComponent {
         const blob = resp.body;
         if (!blob) throw new Error('PDF vacío');
         const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `informe_${informeId}.pdf`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
+        // Abrir en una pestaña nueva (comportamiento tipo "ver PDF")
+        const win = window.open(url, '_blank', 'noopener');
+        if (!win) {
+          // fallback si el navegador bloquea popups: descargar
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `informe_${informeId}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+        // liberar luego de un rato para que el navegador alcance a cargar
+        setTimeout(() => URL.revokeObjectURL(url), 15000);
         this.isDownloadingId = null;
       },
       error: (err) => {
@@ -544,6 +715,134 @@ export class DashboardComponent {
 
   closeConsulta() {
     this.selectedConsulta = null;
+  }
+
+  private normalizeValue(v: any): string {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'string') return v.trim();
+    if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+    return JSON.stringify(v);
+  }
+
+  private pick(obj: any, keys: string[]): string {
+    for (const k of keys) {
+      const val = this.normalizeValue(obj?.[k]);
+      if (val) return val;
+    }
+    return '';
+  }
+
+  getConsultaDetails(c: any): Array<{ label: string; value: string }> {
+    const items: Array<{ label: string; value: string }> = [];
+    if (!c) return items;
+
+    const add = (label: string, value: string) => {
+      const v = (value || '').trim();
+      if (!v) return;
+      items.push({ label, value: v });
+    };
+
+    add('ID', this.pick(c, ['id', 'consulta_id']));
+    add('Clínica', this.pick(c, ['clinica', 'clinica_nombre', 'nombre_clinica']) || this.activeClinicName);
+    add('Estado', this.pick(c, ['estado', 'status']));
+    add('Fecha', this.pick(c, ['fecha', 'fecha_pautada', 'created_at']));
+    add('Hora', this.pick(c, ['hora', 'hora_pautada']));
+    // Especialidad puede venir como objeto { id, nombre }
+    const espObj = c?.especialidad;
+    const espNombre = (espObj && typeof espObj === 'object') ? this.normalizeValue(espObj?.nombre) : '';
+    add('Especialidad', espNombre || this.pick(c, ['especialidad_nombre', 'especialidad']));
+
+    // Médico puede venir como objeto { nombres, apellidos }
+    const medObj = c?.medico;
+    const medNombre = (medObj && typeof medObj === 'object')
+      ? `${this.normalizeValue(medObj?.nombres)} ${this.normalizeValue(medObj?.apellidos)}`.trim()
+      : '';
+    add('Médico', medNombre || this.pick(c, ['medico_nombre', 'medico']));
+    add('Motivo', this.pick(c, ['motivo', 'motivo_consulta']));
+    add('Observaciones', this.pick(c, ['observaciones', 'observacion', 'nota']));
+
+    // fallback: show raw json if we couldn't extract anything useful
+    if (items.length <= 2) {
+      add('Detalle', JSON.stringify(c, null, 2));
+    }
+    return items;
+  }
+
+  private validateProfileForPreRegistro(): { ok: boolean; telefonoE164?: string } {
+    const telefonoE164 = toE164OrNull(this.profile.telefono || '');
+    if (!this.profile.nombres || !this.profile.apellidos || !this.profile.email || !telefonoE164) {
+      this.setAlert('error', 'Datos incompletos', 'Complete nombres, apellidos, email y teléfono (formato internacional).');
+      return { ok: false };
+    }
+    if (!this.profile.edad || this.profile.edad < 1 || this.profile.edad > 149) {
+      this.setAlert('error', 'Edad inválida', 'La edad debe estar entre 1 y 149.');
+      return { ok: false };
+    }
+    if (!this.profile.sexo) {
+      this.setAlert('error', 'Sexo inválido', 'Seleccione el sexo.');
+      return { ok: false };
+    }
+    return { ok: true, telefonoE164 };
+  }
+
+  /**
+   * If patient is not verified for the active clinic and profile is complete,
+   * performs pre-registro automatically and then continues with the requested action.
+   */
+  private async ensureVerified(opts: { showSuccessAlert: boolean }): Promise<boolean> {
+    if (!this.session) return false;
+    if (!this.hasClinicSelected) {
+      this.setAlert('info', 'Seleccione una clínica', 'Seleccione la clínica a la que enviará sus datos.');
+      return false;
+    }
+    if (this.activeClinicStatus === 'Verificado') return true;
+
+    const { ok, telefonoE164 } = this.validateProfileForPreRegistro();
+    if (!ok || !telefonoE164) return false;
+
+    this.loading = true;
+    try {
+      const r = await firstValueFrom(this.api.proxyPost<any>(this.activeClinicAlias, 'patient_preregister_post', {
+        cedula: this.session.cedula,
+        nombres: this.profile.nombres,
+        apellidos: this.profile.apellidos,
+        email: this.profile.email,
+        telefono: telefonoE164,
+        edad: this.profile.edad,
+        sexo: this.profile.sexo
+      }));
+      if (r.status !== 'success') {
+        this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
+        return false;
+      }
+
+      // Persist draft locally
+      this.sessionSvc.setProfileDraft({ ...this.profile, telefono: telefonoE164 });
+
+      const pacienteId =
+        (r as any)?.data?.paciente_id ??
+        (r as any)?.data?.paciente?.id ??
+        (r as any)?.data?.patients?.[0]?.id ??
+        (r as any)?.data?.id;
+      this.sessionSvc.upsertKnownClinic({
+        alias: this.activeClinicAlias,
+        nombre: this.activeClinicName,
+        status: 'Verificado',
+        pacienteId: typeof pacienteId === 'number' ? pacienteId : undefined
+      });
+      this.session = this.sessionSvc.getSession();
+
+      if (opts.showSuccessAlert) {
+        this.setAlert('success', 'Listo', 'Pre-registro enviado correctamente.');
+      }
+      this.refreshContext();
+      return true;
+    } catch (err) {
+      this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo enviar el pre-registro.'));
+      return false;
+    } finally {
+      this.loading = false;
+    }
   }
 
   logout() {

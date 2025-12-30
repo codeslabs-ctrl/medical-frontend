@@ -6,6 +6,7 @@ import { DirectoryApiService } from '../../services/directory-api.service';
 import { SessionService } from '../../services/session.service';
 import { AlertComponent } from '../../shared/alert.component';
 import { getUserFriendlyError } from '../../utils/http-error';
+import { finalize, timeout } from 'rxjs';
 
 @Component({
   selector: 'app-login',
@@ -14,6 +15,13 @@ import { getUserFriendlyError } from '../../utils/http-error';
   template: `
     <div class="page">
       <div class="card">
+        <div class="login-header">
+          <div class="logo">
+            <img src="logos/clinica/logo.webp" alt="Logo" class="logo-image" />
+            <p>Centro Médico Especializado</p>
+          </div>
+        </div>
+
         <div class="brand">
           <div class="brand__title">Portal de Autogestión</div>
           <div class="brand__sub">Ingrese su cédula para continuar</div>
@@ -62,6 +70,10 @@ import { getUserFriendlyError } from '../../utils/http-error';
             </div>
           </div>
         </div>
+
+        <div class="copyright">
+          <p>&copy; {{ currentYear }} CODES-LABS. Todos los derechos reservados.</p>
+        </div>
       </div>
     </div>
   `,
@@ -69,6 +81,9 @@ import { getUserFriendlyError } from '../../utils/http-error';
     /* Match DemoMed login palette */
     .page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:2rem;background:linear-gradient(135deg,rgba(122,156,198,.8) 0%,rgba(90,122,154,.8) 100%)}
     .card{width:100%;max-width:520px;background:#fff;border-radius:1rem;padding:20px;box-shadow:0 20px 40px rgba(0,0,0,.1)}
+    .login-header{text-align:center;margin-bottom:10px}
+    .logo-image{width:96px;height:auto;margin-bottom:10px;background:transparent;mix-blend-mode:multiply}
+    .logo p{color:#6b7280;margin:0.5rem 0 0 0;font-size:1rem;font-weight:600}
     .brand{margin-bottom:14px}
     .brand__title{font-size:20px;font-weight:800}
     .brand__sub{color:rgba(0,0,0,.65);margin-top:4px}
@@ -88,11 +103,14 @@ import { getUserFriendlyError } from '../../utils/http-error';
     .match{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(0,0,0,.10);border-radius:12px;padding:10px 12px;background:rgba(0,0,0,.02)}
     .match__name{font-weight:800}
     .match__sub{color:rgba(0,0,0,.65);font-size:12px}
+    .copyright{text-align:center;margin-top:16px;padding-top:12px;border-top:1px solid #e5e7eb}
+    .copyright p{color:#6b7280;font-size:.75rem;margin:0;font-weight:400}
   `]
 })
 export class LoginComponent {
   prefijo: 'V' | 'P' = 'V';
   numeroCedula = '';
+  currentYear = new Date().getFullYear();
 
   loading = false;
 
@@ -135,11 +153,15 @@ export class LoginComponent {
     }
 
     this.loading = true;
-    this.api.resolvePatient({ cedula }).subscribe({
+    this.api.resolvePatient({ cedula }).pipe(
+      timeout(10000),
+      finalize(() => {
+        this.loading = false;
+      })
+    ).subscribe({
       next: (resp) => {
         if (resp.status !== 'success' || !resp.data) {
           this.setAlert('error', 'No fue posible verificar', resp.message || 'Intente nuevamente.');
-          this.loading = false;
           return;
         }
 
@@ -148,9 +170,30 @@ export class LoginComponent {
           .map((m: any) => {
             const clinica_alias = m?.clinica_alias;
             const clinica_nombre = m?.nombre_clinica || m?.clinica_nombre || m?.nombre || clinica_alias;
-            const pacienteId = m?.data?.paciente_id ?? m?.data?.paciente?.id ?? m?.data?.id;
-            const nombres = m?.data?.paciente?.nombres ?? m?.data?.paciente_nombre ?? m?.data?.nombres;
-            const apellidos = m?.data?.paciente?.apellidos ?? m?.data?.paciente_apellidos ?? m?.data?.apellidos;
+
+            // Upstream formats supported:
+            // - { data: { paciente_id, ... } }
+            // - { data: { paciente: { id, nombres, apellidos } } }
+            // - { data: { patients: [{ id, nombres, apellidos, ...}] } }  <-- DemoMed external
+            const firstPatient = Array.isArray(m?.data?.patients) ? m.data.patients[0] : null;
+            const pacienteId =
+              m?.data?.paciente_id ??
+              m?.data?.paciente?.id ??
+              firstPatient?.id ??
+              m?.data?.id;
+
+            const nombres =
+              m?.data?.paciente?.nombres ??
+              firstPatient?.nombres ??
+              m?.data?.paciente_nombre ??
+              m?.data?.nombres;
+
+            const apellidos =
+              m?.data?.paciente?.apellidos ??
+              firstPatient?.apellidos ??
+              m?.data?.paciente_apellidos ??
+              m?.data?.apellidos;
+
             return { clinica_alias, clinica_nombre, pacienteId, nombres, apellidos };
           })
           .filter((m: any) => !!m.clinica_alias);
@@ -179,16 +222,25 @@ export class LoginComponent {
         if (!normalizedMatches.length) {
           this.setAlert('info', 'Sin coincidencias', 'No se encontró en clínicas. Complete sus datos en el dashboard para solicitar una consulta.');
         }
-        // Si solo hay una coincidencia, usarla como favorita para mejorar UX
-        if (normalizedMatches.length === 1) {
+        // Clínica favorita:
+        // - si el usuario ya tenía una favorita guardada, mantenerla (si existe en la lista)
+        // - si solo hay una coincidencia, usarla como favorita
+        const savedFav = this.session.getFavoriteClinicAliasForCedula(cedula);
+        const favIsValid = savedFav && normalizedMatches.some(m => m.clinica_alias === savedFav);
+        if (favIsValid) {
+          this.session.setFavoriteClinicAlias(savedFav!);
+        } else if (normalizedMatches.length === 1) {
           this.session.setFavoriteClinicAlias(normalizedMatches[0].clinica_alias);
         }
         this.router.navigate(['/dashboard']);
-        this.loading = false;
       },
       error: (err) => {
-        this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo verificar la cédula.'));
-        this.loading = false;
+        const isTimeout = (err as any)?.name === 'TimeoutError';
+        const msg = isTimeout
+          ? 'La verificación está tardando más de lo normal. Intente nuevamente.'
+          : getUserFriendlyError(err, 'No se pudo verificar la cédula.');
+        console.error('resolvePatient error', err);
+        this.setAlert('error', 'Error', msg);
       }
     });
   }

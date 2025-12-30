@@ -26,6 +26,7 @@ export interface PatientSession {
 }
 
 const STORAGE_KEY = 'medicalassistant_session_v1';
+const FAVORITE_KEY_PREFIX = 'medicalassistant_favorite_clinic_';
 
 @Injectable({ providedIn: 'root' })
 export class SessionService {
@@ -64,7 +65,9 @@ export class SessionService {
   }
 
   getFavoriteClinicAlias(): string | undefined {
-    return this.getSession()?.favoriteClinicAlias;
+    const s = this.getSession();
+    if (!s) return undefined;
+    return s.favoriteClinicAlias || this.getFavoriteClinicAliasForCedula(s.cedula);
   }
 
   setFavoriteClinicAlias(alias: string) {
@@ -72,6 +75,18 @@ export class SessionService {
     if (!s) return;
     s.favoriteClinicAlias = alias;
     this.setSession(s);
+    this.setFavoriteClinicAliasForCedula(s.cedula, alias);
+  }
+
+  getFavoriteClinicAliasForCedula(cedula: string): string | undefined {
+    const key = `${FAVORITE_KEY_PREFIX}${cedula}`;
+    const raw = localStorage.getItem(key);
+    return raw || undefined;
+  }
+
+  setFavoriteClinicAliasForCedula(cedula: string, alias: string) {
+    const key = `${FAVORITE_KEY_PREFIX}${cedula}`;
+    localStorage.setItem(key, alias);
   }
 }
 

@@ -69,8 +69,9 @@ import { getUserFriendlyError } from '../../utils/http-error';
     </div>
   `,
   styles: [`
-    .page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:linear-gradient(135deg,#f093fbcc,#f5576ccc)}
-    .card{width:100%;max-width:520px;background:#fff;border-radius:16px;padding:20px;box-shadow:0 24px 80px rgba(0,0,0,.25)}
+    /* Match DemoMed login palette */
+    .page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:2rem;background:linear-gradient(135deg,rgba(122,156,198,.8) 0%,rgba(90,122,154,.8) 100%)}
+    .card{width:100%;max-width:520px;background:#fff;border-radius:1rem;padding:20px;box-shadow:0 20px 40px rgba(0,0,0,.1)}
     .brand{margin-bottom:14px}
     .brand__title{font-size:20px;font-weight:800}
     .brand__sub{color:rgba(0,0,0,.65);margin-top:4px}
@@ -79,10 +80,12 @@ import { getUserFriendlyError } from '../../utils/http-error';
     .field{display:flex;flex-direction:column;gap:6px;flex:1}
     .field--small{flex:0 0 90px}
     label{font-size:12px;font-weight:700;color:rgba(0,0,0,.7)}
-    input,select{border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:10px 12px;font-size:14px}
-    .btn{border:0;border-radius:12px;padding:10px 14px;font-weight:800;cursor:pointer;background:linear-gradient(135deg,#f093fb,#f5576c);color:#fff}
+    input,select{border:2px solid #e5e7eb;border-radius:.5rem;padding:.75rem;font-size:1rem;transition:border-color .2s ease}
+    input:focus,select:focus{outline:none;border-color:#7A9CC6;box-shadow:0 0 0 3px rgba(122,156,198,.1)}
+    .btn{border:0;border-radius:.5rem;padding:.75rem 1.5rem;font-weight:700;cursor:pointer;background:linear-gradient(135deg,#7A9CC6 0%,#5A7A9A 100%);color:#fff;transition:all .2s ease;margin-top:1rem}
+    .btn:hover:not([disabled]){transform:translateY(-2px);box-shadow:0 10px 20px rgba(122,156,198,.3)}
     .btn[disabled]{opacity:.65;cursor:not-allowed}
-    .btn--outline{background:#fff;color:#111;border:1px solid rgba(0,0,0,.14)}
+    .btn--outline{background:#fff;color:#111;border:1px solid rgba(0,0,0,.14);margin-top:0}
     .matches{margin-top:16px;display:flex;flex-direction:column;gap:10px}
     .matches__title{font-weight:800}
     .match{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(0,0,0,.10);border-radius:12px;padding:10px 12px;background:rgba(0,0,0,.02)}

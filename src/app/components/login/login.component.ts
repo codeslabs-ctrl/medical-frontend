@@ -1,0 +1,194 @@
+import { Component } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { DirectoryApiService } from '../../services/directory-api.service';
+import { SessionService } from '../../services/session.service';
+import { AlertComponent } from '../../shared/alert.component';
+import { getUserFriendlyError } from '../../utils/http-error';
+
+@Component({
+  selector: 'app-login',
+  standalone: true,
+  imports: [CommonModule, FormsModule, AlertComponent],
+  template: `
+    <div class="page">
+      <div class="card">
+        <div class="brand">
+          <div class="brand__title">Portal de Autogestión</div>
+          <div class="brand__sub">Ingrese su cédula para continuar</div>
+        </div>
+
+        <app-alert
+          [type]="alertType"
+          [title]="alertTitle"
+          [message]="alertMessage"
+          (close)="clearAlert()"
+        />
+
+        <form (ngSubmit)="onSubmit()" #f="ngForm" class="form">
+          <div class="row">
+            <div class="field field--small">
+              <label>Tipo</label>
+              <select [(ngModel)]="prefijo" name="prefijo" required>
+                <option value="V">V</option>
+                <option value="P">P</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Número de cédula</label>
+              <input
+                type="text"
+                name="numero"
+                [(ngModel)]="numeroCedula"
+                required
+                [disabled]="loading"
+                placeholder="Ej: 25418500"
+              />
+            </div>
+          </div>
+
+          <button class="btn" type="submit" [disabled]="!f.valid || loading">
+            {{ loading ? 'Verificando...' : 'Continuar' }}
+          </button>
+        </form>
+
+        <div *ngIf="matches.length" class="matches">
+          <div class="matches__title">Clínicas encontradas</div>
+          <div class="match" *ngFor="let m of matches">
+            <div class="match__left">
+              <div class="match__name">{{ m.clinica_nombre }}</div>
+              <div class="match__sub">{{ m.status }}</div>
+            </div>
+            <button class="btn btn--outline" type="button" (click)="enter(m.clinica_alias)">
+              Entrar
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `,
+  styles: [`
+    .page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:linear-gradient(135deg,#f093fbcc,#f5576ccc)}
+    .card{width:100%;max-width:520px;background:#fff;border-radius:16px;padding:20px;box-shadow:0 24px 80px rgba(0,0,0,.25)}
+    .brand{margin-bottom:14px}
+    .brand__title{font-size:20px;font-weight:800}
+    .brand__sub{color:rgba(0,0,0,.65);margin-top:4px}
+    .form{margin-top:14px;display:flex;flex-direction:column;gap:12px}
+    .row{display:flex;gap:10px}
+    .field{display:flex;flex-direction:column;gap:6px;flex:1}
+    .field--small{flex:0 0 90px}
+    label{font-size:12px;font-weight:700;color:rgba(0,0,0,.7)}
+    input,select{border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:10px 12px;font-size:14px}
+    .btn{border:0;border-radius:12px;padding:10px 14px;font-weight:800;cursor:pointer;background:linear-gradient(135deg,#f093fb,#f5576c);color:#fff}
+    .btn[disabled]{opacity:.65;cursor:not-allowed}
+    .btn--outline{background:#fff;color:#111;border:1px solid rgba(0,0,0,.14)}
+    .matches{margin-top:16px;display:flex;flex-direction:column;gap:10px}
+    .matches__title{font-weight:800}
+    .match{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(0,0,0,.10);border-radius:12px;padding:10px 12px;background:rgba(0,0,0,.02)}
+    .match__name{font-weight:800}
+    .match__sub{color:rgba(0,0,0,.65);font-size:12px}
+  `]
+})
+export class LoginComponent {
+  prefijo: 'V' | 'P' = 'V';
+  numeroCedula = '';
+
+  loading = false;
+
+  matches: Array<{ clinica_alias: string; clinica_nombre: string; status: 'Verificado' | 'No verificado' }> = [];
+
+  alertType: 'success' | 'error' | 'info' = 'info';
+  alertTitle = '';
+  alertMessage = '';
+
+  constructor(
+    private api: DirectoryApiService,
+    private session: SessionService,
+    private router: Router
+  ) {}
+
+  clearAlert() {
+    this.alertTitle = '';
+    this.alertMessage = '';
+  }
+
+  private setAlert(type: 'success' | 'error' | 'info', title: string, message: string) {
+    this.alertType = type;
+    this.alertTitle = title;
+    this.alertMessage = message;
+  }
+
+  private buildCedula(): string {
+    const digits = (this.numeroCedula || '').replace(/[^\d]/g, '');
+    return `${this.prefijo}${digits}`;
+  }
+
+  onSubmit() {
+    this.clearAlert();
+    this.matches = [];
+
+    const cedula = this.buildCedula();
+    if (!/^[VP]\d{7,10}$/.test(cedula)) {
+      this.setAlert('error', 'Datos inválidos', 'Ingrese una cédula válida (7 a 10 dígitos).');
+      return;
+    }
+
+    this.loading = true;
+    this.api.resolvePatient({ cedula }).subscribe({
+      next: (resp) => {
+        if (!resp.success || !resp.data) {
+          this.setAlert('error', 'No fue posible verificar', resp.message || 'Intente nuevamente.');
+          this.loading = false;
+          return;
+        }
+
+        const matches = resp.data.matches || [];
+        this.matches = matches.map(m => ({
+          clinica_alias: m.clinica_alias,
+          clinica_nombre: m.clinica_nombre,
+          status: m.status
+        }));
+
+        this.session.setSession({
+          cedula,
+          knownClinics: matches.map(m => ({
+            alias: m.clinica_alias,
+            nombre: m.clinica_nombre,
+            status: m.status,
+            pacienteId: m.paciente_id
+          })),
+          profileDraft: {
+            nombres: matches.find(m => m.paciente_nombre)?.paciente_nombre,
+            apellidos: matches.find(m => m.paciente_apellidos)?.paciente_apellidos
+          }
+        });
+
+        // If there is exactly one match, go straight to dashboard.
+        if (matches.length === 1) {
+          this.router.navigate(['/dashboard']);
+          this.loading = false;
+          return;
+        }
+
+        if (!matches.length) {
+          this.setAlert('info', 'Sin coincidencias', 'No se encontró en clínicas. Continúe en el dashboard para pre-registro.');
+          this.router.navigate(['/dashboard']);
+        }
+
+        this.loading = false;
+      },
+      error: (err) => {
+        this.setAlert('error', 'Error', getUserFriendlyError(err, 'No se pudo verificar la cédula.'));
+        this.loading = false;
+      }
+    });
+  }
+
+  enter(clinicaAlias: string) {
+    this.session.setFavoriteClinicAlias(clinicaAlias);
+    this.router.navigate(['/dashboard']);
+  }
+}
+
+

@@ -3,16 +3,16 @@ import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 export interface ApiResponse<T> {
-  success: boolean;
+  status: 'success' | 'error';
   data?: T;
   message?: string;
 }
 
 export interface Clinica {
   id: number;
-  alias: string;
-  nombre: string;
-  activo: boolean;
+  clinica_alias: string;
+  nombre_clinica: string;
+  activo: boolean | null;
 }
 
 export interface ResolvePatientRequest {
@@ -21,14 +21,7 @@ export interface ResolvePatientRequest {
 
 export interface ResolvePatientResult {
   cedula: string;
-  matches: Array<{
-    clinica_alias: string;
-    clinica_nombre: string;
-    status: 'Verificado' | 'No verificado';
-    paciente_id?: number;
-    paciente_nombre?: string;
-    paciente_apellidos?: string;
-  }>;
+  matches: any[];
 }
 
 @Injectable({ providedIn: 'root' })

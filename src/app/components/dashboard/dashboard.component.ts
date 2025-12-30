@@ -17,8 +17,16 @@ type AlertType = 'success' | 'error' | 'info';
   template: `
     <div class="page">
       <div class="topbar">
-        <div class="topbar__title">Portal de Autogestión</div>
+        <div class="topbar__left">
+          <div class="logo">MA</div>
+          <div class="topbar__title">Portal de Autogestión</div>
+        </div>
         <div class="topbar__right">
+          <select class="clinic-select" *ngIf="clinicas.length" [(ngModel)]="activeClinicAlias" name="activeClinicAlias" (change)="onClinicChange()">
+            <option *ngFor="let c of clinicas" [value]="c.clinica_alias">
+              {{ c.nombre_clinica }}
+            </option>
+          </select>
           <button class="btn btn--ghost" type="button" (click)="logout()">Salir</button>
         </div>
       </div>
@@ -33,21 +41,12 @@ type AlertType = 'success' | 'error' | 'info';
 
         <div class="row">
           <div class="card">
-            <div class="card__title">Clínica</div>
-            <select [(ngModel)]="activeClinicAlias" name="activeClinicAlias" (change)="onClinicChange()">
-              <option *ngFor="let c of clinicas" [value]="c.alias">
-                {{ c.nombre }}
-              </option>
-            </select>
-            <div class="muted" *ngIf="activeClinicStatus">
-              Estado paciente en clínica: <b>{{ activeClinicStatus }}</b>
-            </div>
-          </div>
-
-          <div class="card">
             <div class="card__title">Identificación</div>
             <div><b>Cédula:</b> {{ session.cedula }}</div>
             <div *ngIf="activePatientName"><b>Paciente:</b> {{ activePatientName }}</div>
+            <div class="muted" *ngIf="activeClinicAlias">
+              Clínica seleccionada: <b>{{ activeClinicName }}</b> · Estado: <b>{{ activeClinicStatus }}</b>
+            </div>
           </div>
         </div>
 
@@ -91,18 +90,21 @@ type AlertType = 'success' | 'error' | 'info';
           </button>
         </div>
 
-        <div class="row row--2">
+        <div class="row row--2" *ngIf="activeClinicStatus === 'Verificado'">
           <div class="card">
             <div class="card__title">Historial de Consultas</div>
             <div class="muted" *ngIf="!consultas.length && !loading">No hay consultas para mostrar.</div>
             <table *ngIf="consultas.length" class="table">
-              <thead><tr><th>Clínica</th><th>Médico</th><th>Fecha</th><th>Estado</th></tr></thead>
+              <thead><tr><th>Clínica</th><th>Médico</th><th>Fecha</th><th>Estado</th><th style="width:120px">Acciones</th></tr></thead>
               <tbody>
                 <tr *ngFor="let c of consultas">
                   <td>{{ c.clinica || activeClinicName }}</td>
                   <td>{{ c.medico || '-' }}</td>
                   <td>{{ c.fecha || '-' }}</td>
                   <td>{{ c.estado || '-' }}</td>
+                  <td>
+                    <button class="btn btn--outline" type="button" (click)="viewConsulta(c)">Ver</button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -133,7 +135,7 @@ type AlertType = 'success' | 'error' | 'info';
           </div>
         </div>
 
-        <div class="row row--2">
+        <div class="row row--2" *ngIf="activeClinicStatus === 'Verificado'">
           <div class="card">
             <div class="card__title">Informes Solicitados</div>
             <div class="muted" *ngIf="!informes.length && !loading">No hay informes para mostrar.</div>
@@ -167,13 +169,36 @@ type AlertType = 'success' | 'error' | 'info';
             </button>
           </div>
         </div>
+
+        <div class="card" *ngIf="activeClinicStatus !== 'Verificado'">
+          <div class="card__title">Historial</div>
+          <div class="muted">
+            Para ver historial de consultas e informes, primero complete el pre-registro en la clínica seleccionada.
+          </div>
+        </div>
+
+        <div class="modal" *ngIf="selectedConsulta">
+          <div class="modal__overlay" (click)="closeConsulta()"></div>
+          <div class="modal__card">
+            <div class="modal__header">
+              <div class="modal__title">Detalle de Consulta</div>
+              <button class="btn btn--ghost" type="button" (click)="closeConsulta()">Cerrar</button>
+            </div>
+            <div class="modal__body">
+              <pre>{{ selectedConsulta | json }}</pre>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   `,
   styles: [`
     .page{min-height:100vh;background:#f7f7fb}
     .topbar{position:sticky;top:0;z-index:10;display:flex;justify-content:space-between;align-items:center;padding:14px 18px;background:#fff;border-bottom:1px solid rgba(0,0,0,.06)}
+    .topbar__left{display:flex;align-items:center;gap:10px}
     .topbar__title{font-weight:900}
+    .logo{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff;background:linear-gradient(135deg,#7A9CC6 0%,#5A7A9A 100%)}
+    .clinic-select{border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:8px 10px;font-size:13px;margin-right:10px;background:#fff}
     .container{max-width:1120px;margin:0 auto;padding:18px;display:flex;flex-direction:column;gap:14px}
     .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
     .row--2{grid-template-columns:1.2fr .8fr}
@@ -186,13 +211,20 @@ type AlertType = 'success' | 'error' | 'info';
     @media (max-width:700px){.form-grid{grid-template-columns:1fr}}
     label{font-size:12px;font-weight:800;color:rgba(0,0,0,.7)}
     input,select{border:1px solid rgba(0,0,0,.16);border-radius:10px;padding:10px 12px;font-size:14px}
-    .btn{margin-top:10px;border:0;border-radius:12px;padding:10px 14px;font-weight:900;cursor:pointer;background:linear-gradient(135deg,#f093fb,#f5576c);color:#fff}
+    .btn{margin-top:10px;border:0;border-radius:12px;padding:10px 14px;font-weight:900;cursor:pointer;background:linear-gradient(135deg,#7A9CC6 0%,#5A7A9A 100%);color:#fff}
     .btn--outline{background:#fff;color:#111;border:1px solid rgba(0,0,0,.14)}
     .btn--ghost{background:transparent;color:#111;border:1px solid rgba(0,0,0,.12);padding:8px 12px;border-radius:10px;font-weight:800;cursor:pointer}
     .btn[disabled]{opacity:.65;cursor:not-allowed}
     .table{width:100%;border-collapse:collapse;margin-top:10px}
     .table th,.table td{border-bottom:1px solid rgba(0,0,0,.08);padding:8px 6px;text-align:left;font-size:13px}
     .table th{font-size:12px;color:rgba(0,0,0,.65);font-weight:900}
+    .modal{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
+    .modal__overlay{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+    .modal__card{position:relative;width:min(900px,92vw);max-height:82vh;overflow:auto;background:#fff;border-radius:16px;border:1px solid rgba(0,0,0,.08)}
+    .modal__header{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(0,0,0,.08)}
+    .modal__title{font-weight:900}
+    .modal__body{padding:12px 14px}
+    pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px}
   `]
 })
 export class DashboardComponent {
@@ -221,6 +253,7 @@ export class DashboardComponent {
   consultas: any[] = [];
   informes: any[] = [];
   isDownloadingId: number | null = null;
+  selectedConsulta: any | null = null;
 
   consultaForm: { especialidadId: number | null; medicoId: number | null } = { especialidadId: null, medicoId: null };
   informeForm: { observacion: string } = { observacion: '' };
@@ -263,7 +296,7 @@ export class DashboardComponent {
   }
 
   get activeClinicName(): string {
-    return this.clinicas.find(c => c.alias === this.activeClinicAlias)?.nombre || this.activeClinicAlias;
+    return this.clinicas.find(c => c.clinica_alias === this.activeClinicAlias)?.nombre_clinica || this.activeClinicAlias;
   }
 
   private getKnownClinic(alias: string): KnownClinic | undefined {
@@ -290,11 +323,16 @@ export class DashboardComponent {
     this.loading = true;
     this.api.getClinicas().subscribe({
       next: (resp) => {
+        if (resp.status !== 'success') {
+          this.setAlert('error', 'Error', resp.message || 'No se pudieron cargar las clínicas.');
+          this.loading = false;
+          return;
+        }
         this.clinicas = resp.data || [];
 
         const verified = this.session?.knownClinics.find(k => k.status === 'Verificado')?.alias;
         const favorite = this.sessionSvc.getFavoriteClinicAlias();
-        this.activeClinicAlias = verified || favorite || this.clinicas[0]?.alias || '';
+        this.activeClinicAlias = verified || favorite || this.clinicas[0]?.clinica_alias || '';
 
         if (this.activeClinicAlias) {
           this.sessionSvc.setFavoriteClinicAlias(this.activeClinicAlias);
@@ -319,8 +357,13 @@ export class DashboardComponent {
     if (!this.session || !this.activeClinicAlias) return;
     this.clearAlert();
     this.loadCatalogs();
-    this.loadConsultas();
-    this.loadInformes();
+    if (this.activeClinicStatus === 'Verificado') {
+      this.loadConsultas();
+      this.loadInformes();
+    } else {
+      this.consultas = [];
+      this.informes = [];
+    }
   }
 
   loadCatalogs() {
@@ -386,7 +429,7 @@ export class DashboardComponent {
       sexo: this.profile.sexo
     }).subscribe({
       next: (r) => {
-        if (!r.success) {
+        if (r.status !== 'success') {
           this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
           this.loading = false;
           return;
@@ -407,6 +450,10 @@ export class DashboardComponent {
 
   submitConsulta() {
     if (!this.session) return;
+    if (this.needsPreRegistro) {
+      this.setAlert('info', 'Primero complete sus datos', 'Debe completar el pre-registro antes de solicitar una consulta en esta clínica.');
+      return;
+    }
     if (!this.consultaForm.especialidadId || !this.consultaForm.medicoId) {
       this.setAlert('error', 'Datos incompletos', 'Seleccione especialidad y médico.');
       return;
@@ -418,7 +465,7 @@ export class DashboardComponent {
       medico_id: this.consultaForm.medicoId
     }).subscribe({
       next: (r) => {
-        if (!r.success) {
+        if (r.status !== 'success') {
           this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
           this.loading = false;
           return;
@@ -436,13 +483,17 @@ export class DashboardComponent {
 
   submitInforme() {
     if (!this.session) return;
+    if (this.needsPreRegistro) {
+      this.setAlert('info', 'Primero complete sus datos', 'Debe completar el pre-registro antes de solicitar un informe médico en esta clínica.');
+      return;
+    }
     this.loading = true;
     this.api.proxyPost<any>(this.activeClinicAlias, 'reports_requests_post', {
       cedula: this.session.cedula,
       observacion: this.informeForm.observacion || ''
     }).subscribe({
       next: (r) => {
-        if (!r.success) {
+        if (r.status !== 'success') {
           this.setAlert('error', 'No fue posible', r.message || 'Intente nuevamente.');
           this.loading = false;
           return;
@@ -485,6 +536,14 @@ export class DashboardComponent {
         this.isDownloadingId = null;
       }
     });
+  }
+
+  viewConsulta(c: any) {
+    this.selectedConsulta = c;
+  }
+
+  closeConsulta() {
+    this.selectedConsulta = null;
   }
 
   logout() {

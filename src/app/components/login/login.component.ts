@@ -60,9 +60,6 @@ import { getUserFriendlyError } from '../../utils/http-error';
               <div class="match__name">{{ m.clinica_nombre }}</div>
               <div class="match__sub">{{ m.status }}</div>
             </div>
-            <button class="btn btn--outline" type="button" (click)="enter(m.clinica_alias)">
-              Entrar
-            </button>
           </div>
         </div>
       </div>
@@ -140,45 +137,53 @@ export class LoginComponent {
     this.loading = true;
     this.api.resolvePatient({ cedula }).subscribe({
       next: (resp) => {
-        if (!resp.success || !resp.data) {
+        if (resp.status !== 'success' || !resp.data) {
           this.setAlert('error', 'No fue posible verificar', resp.message || 'Intente nuevamente.');
           this.loading = false;
           return;
         }
 
-        const matches = resp.data.matches || [];
-        this.matches = matches.map(m => ({
+        const rawMatches: any[] = (resp.data as any).matches || [];
+        const normalizedMatches = rawMatches
+          .map((m: any) => {
+            const clinica_alias = m?.clinica_alias;
+            const clinica_nombre = m?.nombre_clinica || m?.clinica_nombre || m?.nombre || clinica_alias;
+            const pacienteId = m?.data?.paciente_id ?? m?.data?.paciente?.id ?? m?.data?.id;
+            const nombres = m?.data?.paciente?.nombres ?? m?.data?.paciente_nombre ?? m?.data?.nombres;
+            const apellidos = m?.data?.paciente?.apellidos ?? m?.data?.paciente_apellidos ?? m?.data?.apellidos;
+            return { clinica_alias, clinica_nombre, pacienteId, nombres, apellidos };
+          })
+          .filter((m: any) => !!m.clinica_alias);
+
+        this.matches = normalizedMatches.map(m => ({
           clinica_alias: m.clinica_alias,
           clinica_nombre: m.clinica_nombre,
-          status: m.status
+          status: 'Verificado'
         }));
 
         this.session.setSession({
           cedula,
-          knownClinics: matches.map(m => ({
+          knownClinics: normalizedMatches.map(m => ({
             alias: m.clinica_alias,
             nombre: m.clinica_nombre,
-            status: m.status,
-            pacienteId: m.paciente_id
+            status: 'Verificado',
+            pacienteId: m.pacienteId
           })),
           profileDraft: {
-            nombres: matches.find(m => m.paciente_nombre)?.paciente_nombre,
-            apellidos: matches.find(m => m.paciente_apellidos)?.paciente_apellidos
+            nombres: normalizedMatches.find(m => m.nombres)?.nombres,
+            apellidos: normalizedMatches.find(m => m.apellidos)?.apellidos
           }
         });
 
-        // If there is exactly one match, go straight to dashboard.
-        if (matches.length === 1) {
-          this.router.navigate(['/dashboard']);
-          this.loading = false;
-          return;
+        // Siempre ir al dashboard al presionar "Continuar"
+        if (!normalizedMatches.length) {
+          this.setAlert('info', 'Sin coincidencias', 'No se encontró en clínicas. Complete sus datos en el dashboard para solicitar una consulta.');
         }
-
-        if (!matches.length) {
-          this.setAlert('info', 'Sin coincidencias', 'No se encontró en clínicas. Continúe en el dashboard para pre-registro.');
-          this.router.navigate(['/dashboard']);
+        // Si solo hay una coincidencia, usarla como favorita para mejorar UX
+        if (normalizedMatches.length === 1) {
+          this.session.setFavoriteClinicAlias(normalizedMatches[0].clinica_alias);
         }
-
+        this.router.navigate(['/dashboard']);
         this.loading = false;
       },
       error: (err) => {
@@ -188,6 +193,7 @@ export class LoginComponent {
     });
   }
 
+  // Se mantiene el helper por si luego queremos permitir seleccionar clínica desde login.
   enter(clinicaAlias: string) {
     this.session.setFavoriteClinicAlias(clinicaAlias);
     this.router.navigate(['/dashboard']);
